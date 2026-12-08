@@ -1,0 +1,170 @@
+---
+title: "NYPD Shooting Data Anlaysis"
+author: "Erik Mercado"
+date: "2026-12-08"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r lbraries, echo=FALSE}
+# Importing the libraries that will be needed
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+```
+
+### Introduction
+
+In this investigation we will be looking into what parameters could be large contributors to why murders by shooting happen in NYC. 
+
+### Importing Data
+In the code section below we are importing the ARCHIVED_NYPD Shooting Incident Data (Historic) data from data.gov.
+
+```{r import data}
+#saving the data into 2 different data frames that I will use later on
+url <- ("https://data.cityofnewyork.us/api/v3/views/833y-fsy8/query.csv")
+shooting_data1 <- read.csv(url)
+shooting_data2 <- shooting_data1 %>% 
+  filter(statistical_murder_flag %in% c("true"))
+```
+
+### Overview of the Data
+In this section I will simply be be looking into what the data looks like from the first few rows.
+
+```{r, echo=FALSE}
+#taking a quick look at what the values for each column look like
+head(shooting_data2)
+```
+
+From here is looks likes there are a few data points that I will not really be needing what I have planned downstream. I will go ahead and drop those columns.
+
+### Data Cleanup
+
+```{r cleanup}
+#dropping columsn I won't need
+shooting_data2 <- shooting_data2 %>% 
+  select(-(c('X.id'):c('incident_key')), -(c('X..computed_region_yeji_bk3q'):c('X..computed_region_f5dn_yrer')))
+```
+
+Now that the data is cleaned up a bit, let's dive into some analysis. First lets make some visualizations to see in which locations shootings occur. 
+
+### Data Visualization
+
+```{r boro plots, echo=FALSE}
+ggplot(shooting_data2, aes(x = boro)) + 
+         geom_bar(fill = 'forest green') +
+         labs(title = 'Number of Shootings in each Borough',
+              x = "Borough",
+              y = 'Count')
+```
+
+
+From the graph above we can see that Brooklyn has the most murders in total across the 5 boroughs. Now lets take a look to see if there are more murders are done indoors or outdoors.
+
+```{r indout plot, echo=FALSE}
+ggplot(shooting_data2, aes(x = loc_of_occur_desc)) + 
+         geom_bar(fill = 'forest green') +
+         labs(title = 'Number of Shootings Indoors vs Outdoors',
+              x = "Venue of Shooting",
+              y = 'Count')
+```
+
+As seen from this graph, most data for this parameter is not categorized and is missing, so in actuality there is not much to synthesize from this specifically.
+
+
+Now lets look into the demographics of the shooters in murders. In the graphs that will be displayed, I did remove the empty values and unknowns to simplify the graphs.
+
+```{r age plot, echo=FALSE}
+#filtering for valid values
+ages <- shooting_data2 %>%
+  filter(perp_age_group %in% c('<18', '18-24', '25-44', '45-64', '65+'))
+ggplot(ages, aes(x = perp_age_group)) + 
+         geom_bar(fill = 'forest green') +
+         labs(title = 'Age Breakdown of Shooters',
+              x = "Age of Shooter",
+              y = 'Count')
+```
+```{r sex plot, echo=FALSE} 
+#filtering for valid values
+sex <- shooting_data2 %>%
+  filter(perp_sex %in% c('F', 'M', 'U'))
+ggplot(sex, aes(x = perp_sex)) + 
+         geom_bar(fill = 'forest green') +
+         labs(title = 'Gender Breakdown of Shooters',
+              x = "Gender of Shooter",
+              y = 'Count')
+```
+```{r race plot, echo=FALSE}
+#filtering for valid values
+race <- shooting_data2 %>%
+  filter(perp_race %in% c('WHITE HISPANIC', 'WHITE', 'BLACK HISPANIC', 'BLACK', 'ASIAN / PACIFIC ISLANDER', 'AMERICAN INDIAN/ALASKAN NATIVE'))
+ggplot(race, aes(x = perp_race)) + 
+         geom_bar(fill = 'forest green') +
+  coord_flip() +
+         labs(title = 'Race Breakdown of Shooters',
+              x = "Race of Shooter",
+              y = 'Count')
+```
+
+From simply looking at these three bar graphs, one could make the conclusion that black males ages 18-24 are the most likely to commit a shooting that leads to a murder. This would be an easy spot to stop and make that conclusion, but lets try and see what we can learn from a linear regression.
+
+### Analysis
+
+```{r linear regression}
+#preparing data that will be used for the regression by getting rid of null values and nonsensical values
+regression_data <- shooting_data1 %>%
+  drop_na(perp_age_group, perp_sex, perp_race) %>% 
+  filter(
+    perp_race %in% c('WHITE HISPANIC', 'WHITE', 'BLACK HISPANIC', 'BLACK', 'ASIAN / PACIFIC ISLANDER', 'AMERICAN INDIAN/ALASKAN NATIVE'), 
+    perp_sex %in% c('F', 'M', 'U'),
+    perp_age_group %in% c('<18', '18-24', '25-44', '45-64', '65+'),
+    statistical_murder_flag %in% c('true', 'false')
+  ) %>%
+  mutate(
+    #dummy encoding statistical_murder_flag
+    murder = if_else(statistical_murder_flag == "true", 1, 0),
+
+    #dummy encoding race 
+    race_white          = if_else(perp_race == "WHITE", 1, 0),
+    race_white_hisp     = if_else(perp_race == "WHITE HISPANIC", 1, 0),
+    race_black          = if_else(perp_race == "BLACK", 1, 0),
+    race_black_hisp     = if_else(perp_race == "BLACK HISPANIC", 1, 0),
+    race_asian_pac_isl  = if_else(perp_race == "ASIAN / PACIFIC ISLANDER", 1, 0),
+    race_am_ind_ak_nat  = if_else(perp_race == "AMERICAN INDIAN/ALASKAN NATIVE", 1, 0), 
+
+    #dummy encoding sex
+    sex_f = if_else(perp_sex == "F", 1, 0),
+    sex_m = if_else(perp_sex == "M", 1, 0),
+    sex_u = if_else(perp_sex == "U", 1, 0),
+
+    #dummy encoding age
+    age_under_18 = if_else(perp_age_group == "<18", 1, 0),
+    age_18_24    = if_else(perp_age_group == "18-24", 1, 0),
+    age_25_44    = if_else(perp_age_group == "25-44", 1, 0),
+    age_45_64    = if_else(perp_age_group == "45-64", 1, 0),
+    age_65_plus  = if_else(perp_age_group == "65+", 1, 0)
+  )
+
+
+model <- lm(murder ~ age_under_18 + age_18_24 + age_25_44 + age_45_64 + age_65_plus +
+              sex_f + sex_m + sex_u +
+              race_white + race_white_hisp + race_black + race_black_hisp + race_asian_pac_isl + race_am_ind_ak_nat,
+            data = regression_data
+)
+summary(model)
+```
+
+Now if we look at the analysis that was done in the code above, we can see that there is a different story told for who is most likely to commit a shooting that leads to a murder. From the linear regression, it seems that a white female under the age of 18 is actually the most likely to commit a shooting that leads to a murder. This is very different from the conclusion one might draw from the bar graphs in the previous section. However, it should be noted that the R-squared value of this linear regression is only 0.01061, meaning only a small portion of the variance for what would cause a shooting to become a murder is explained through this analysis.
+
+
+### Bias
+
+Now it is important to note that the findings from my analysis is not the end all be all for what is more likely to lead a shooting that leads to a murder. There is potential for bias to have been introduced in my analysis. For example, there were a large number of records that did not have many of the parameters I investigated (i.e., they were missing or unknown) so it could be that the populations for many of the demographic groups are actually very different sizes and the largest one currently could end up being one of the smallest ones. 
+
+Another source of bias could be the distribution of the data in relation to the borough in which the event occurred. A majority of the data comes from Brooklyn, meaning that these findings are likely more accurate for there as opposed to another borough like Staten Island.
